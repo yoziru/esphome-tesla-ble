@@ -35,8 +35,10 @@ jobs:
         run: make validate-dashboard-config
 
   ci:
-    name: Building ${{ matrix.file }}
+    name: Building ${{ matrix.file }}${{ matrix.idf != '5.5.6' && format(' (ESP-IDF {0})', matrix.idf) || '' }}
     runs-on: ubuntu-latest
+    # Stays non-blocking until tesla-ble's Mbed TLS 4 port (yoziru/tesla-ble#129) lands.
+    continue-on-error: ${{ startsWith(matrix.idf, '6.') }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +46,9 @@ jobs:
           - tesla-ble-esp32-generic.yml
           - tesla-ble-m5stack-atoms3.yml
           - tesla-ble-m5stack-nanoc6.yml
+        idf:
+          - "5.5.6"
+          - "6.0.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Mock secrets.yaml from example
@@ -57,11 +62,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.platformio
-          key: platformio-${{ matrix.file }}-${{ steps.get_esphome_version.outputs.esphome_version }}
+          key: platformio-${{ matrix.file }}-${{ matrix.idf }}-${{ steps.get_esphome_version.outputs.esphome_version }}
           restore-keys: |
-            platformio-${{ matrix.file }}-
+            platformio-${{ matrix.file }}-${{ matrix.idf }}-
       - name: Build ESPHome firmware to verify configuration
         uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667 # v8.1.0
         with:
           yaml-file: ${{ matrix.file }}
           version: ${{ steps.get_esphome_version.outputs.esphome_version }}
+          substitutions: |
+            esp_idf_version=${{ matrix.idf }}
