@@ -344,12 +344,13 @@ static void recovery_transaction() {
   CHECK(rebooted.stop_recovery_.boot != original.stop_recovery_.boot);
   auto state = stopped_sample();
   host_millis += 2000;
-  rebooted.read_stop_recovery_sample_(state, std::string(32, '1'));
+  rebooted.read_stop_recovery_sample_(state);
   CHECK(rebooted.stop_recovery_.sequence == 1);
+  host_millis += 500;
+  rebooted.read_stop_recovery_sample_(state);
+  CHECK(rebooted.stop_recovery_.phase == 'q'); // answers under a second apart count once
   host_millis += 2000;
-  rebooted.read_stop_recovery_sample_(state, std::string(32, '1'));
-  CHECK(rebooted.stop_recovery_.sequence == 1); // replay cannot renew proof
-  rebooted.read_stop_recovery_sample_(state, std::string(32, '2'));
+  rebooted.read_stop_recovery_sample_(state);
   CHECK(rebooted.stop_recovery_.phase == 'v');
   CHECK(proof.state.find("\"a\":0") != std::string::npos);
   CHECK(proof.state.find("\"m\":\"v\"") != std::string::npos);
@@ -366,8 +367,8 @@ static void recovery_transaction() {
   TeslaBLEVehicle resumed;
   resumed.set_vin("5YJ30123456789ABC"); resumed.set_recovery_proof(&proof); resumed.setup();
   CHECK(resumed.recovery_held());
-  host_millis += 2000; resumed.read_stop_recovery_sample_(state, std::string(32, '3'));
-  host_millis += 2000; resumed.read_stop_recovery_sample_(state, std::string(32, '4'));
+  host_millis += 2000; resumed.read_stop_recovery_sample_(state);
+  host_millis += 2000; resumed.read_stop_recovery_sample_(state);
   CHECK(resumed.stop_recovery_.phase == 'v');
   resumed.request_stop_recovery("commit:"+nonce);
   CHECK(!resumed.recovery_held());

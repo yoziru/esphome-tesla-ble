@@ -96,15 +96,14 @@ void TeslaBLEVehicle::poll_stop_recovery_() {
   if (!recovery_held() || !stop_recovery_.reading() || !vehicle_ || !is_connected()
       || key_rejected_ || vehicle_->pending_command_count() || millis()-recovery_last_poll_ < 2000) return;
   recovery_last_poll_ = millis();
-  // This is the only new work allowed while locked. The library correlates
-  // the native charge response to the actual request UUID before publishing
-  // the separate recovery callback. Explicit operator recovery may wake.
+  // This is the only new work allowed while locked. The library reports the
+  // charge state through the separate recovery callback only when it is the
+  // authenticated answer to this request. Explicit operator recovery may wake.
   vehicle_->charge_state_poll(TeslaBLE::WakePolicy::WAKE_IF_NEEDED);
 }
 
-void TeslaBLEVehicle::read_stop_recovery_sample_(const CarServer_ChargeState &charge, const std::string &uuid) {
-  if (!stop_recovery_.reading() || uuid == recovery_last_uuid_ || !stop_recovery_.expect(uuid)) return;
-  recovery_last_uuid_ = uuid;
+void TeslaBLEVehicle::read_stop_recovery_sample_(const CarServer_ChargeState &charge) {
+  if (!stop_recovery_.reading()) return;
   bool complete = charge.has_charging_state && charge.which_optional_charger_actual_current
       && charge.which_optional_charger_power;
   char stopped = '?';
@@ -120,7 +119,7 @@ void TeslaBLEVehicle::read_stop_recovery_sample_(const CarServer_ChargeState &ch
       default: break;
     }
   }
-  if (stop_recovery_.sample(uuid, millis(), complete, stopped, current, power)) publish_stop_recovery_();
+  if (stop_recovery_.sample(millis(), complete, stopped, current, power)) publish_stop_recovery_();
 }
 
 }} // namespace esphome::tesla_ble_vehicle

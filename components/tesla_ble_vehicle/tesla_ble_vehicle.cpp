@@ -111,8 +111,8 @@ void TeslaBLEVehicle::initialize_managers() {
 #ifdef TESLABLE_CORRELATED_CHARGE_STATE
   if (recovery_proof_ != nullptr) {
     vehicle_->set_correlated_charge_state_callback(
-        [this](const CarServer_ChargeState &state, const std::string &uuid) {
-          read_stop_recovery_sample_(state, uuid);
+        [this](const CarServer_ChargeState &state) {
+          read_stop_recovery_sample_(state);
         });
   }
 

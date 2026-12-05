@@ -195,12 +195,11 @@ private:
     text_sensor::TextSensor *recovery_proof_{nullptr};
     uint32_t recovery_last_poll_{0};
     bool recovery_hold_unsaved_{false};
-    std::string recovery_last_uuid_;
     void setup_stop_recovery_();
     bool persist_stop_recovery_();
     void publish_stop_recovery_();
     void poll_stop_recovery_();
-    void read_stop_recovery_sample_(const CarServer_ChargeState &state, const std::string &uuid);
+    void read_stop_recovery_sample_(const CarServer_ChargeState &state);
     // Initialization helpers
     void initialize_managers();
 

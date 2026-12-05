@@ -44,7 +44,6 @@ class StopRecoveryProtocol {
   uint32_t sequence{0}, sample_ms{0}, last_counted_ms{0};
   uint8_t zero_samples{0};
   char stopped_state{'?'};
-  std::string expected_uuid;
 
   bool locked() const { return saved.locked; }
   bool reading() const { return locked() && (phase == 'q' || phase == 'v'); }
@@ -77,20 +76,15 @@ class StopRecoveryProtocol {
     nonce.copy(saved.nonce, 32); saved.nonce[32] = 0;
     boot.copy(saved.previous_boot, 16); saved.previous_boot[16] = 0;
     phase = 'p';
-    zero_samples = 0; sequence = 0; expected_uuid.clear();
+    zero_samples = 0; sequence = 0;
     return true;
   }
 
-  bool expect(const std::string &uuid) {
-    if (!reading() || !recovery_hex(uuid, 32)) return false;
-    expected_uuid = uuid;
-    return true;
-  }
-
-  bool sample(const std::string &uuid, uint32_t now_ms, bool complete,
+  // One call per authenticated vehicle answer to a new request; the library
+  // drops unsolicited, replayed and unencrypted charge states before this.
+  bool sample(uint32_t now_ms, bool complete,
               char charge_state, float actual_amps, float power_kw) {
-    if (!reading() || expected_uuid.empty() || uuid != expected_uuid) return false;
-    expected_uuid.clear(); // a duplicate response cannot become another sample
+    if (!reading()) return false;
     if (sequence == std::numeric_limits<uint32_t>::max()) {
       phase = 'h'; return false;
     }
@@ -116,7 +110,7 @@ class StopRecoveryProtocol {
   }
 
   void released() { saved.locked = false; phase = 'r'; }
-  void held() { saved.locked = true; phase = 'h'; expected_uuid.clear(); }
+  void held() { saved.locked = true; phase = 'h'; }
 };
 
 }}  // namespace esphome::tesla_ble_vehicle
