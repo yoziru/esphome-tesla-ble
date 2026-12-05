@@ -63,6 +63,7 @@ void TeslaBLEVehicle::request_stop_recovery(const std::string &request) {
     if (!persist_stop_recovery_()) {
       stop_recovery_.held(); publish_stop_recovery_(); return;
     }
+    recovery_hold_unsaved_ = false;
     publish_stop_recovery_();
     // No old library retries or fragment writes may progress after prepare.
     // The new process loads the durable read-only hold before controls run.
@@ -76,12 +77,22 @@ void TeslaBLEVehicle::request_stop_recovery(const std::string &request) {
     }
     stop_recovery_.released(); publish_stop_recovery_();
   } else if (nonce == stop_recovery_.saved.nonce && action == "hold") {
-    stop_recovery_.saved.locked = true;
-    stop_recovery_.held(); persist_stop_recovery_(); publish_stop_recovery_();
+    stop_recovery_.held();
+    // Controls stop now, but the hold is published only once it is durable.
+    // Until then a reboot would load the released record, so keep retrying.
+    recovery_hold_unsaved_ = !persist_stop_recovery_();
+    if (!recovery_hold_unsaved_) publish_stop_recovery_();
   }
 }
 
 void TeslaBLEVehicle::poll_stop_recovery_() {
+  if (recovery_hold_unsaved_) {
+    if (millis()-recovery_last_poll_ < 2000) return;
+    recovery_last_poll_ = millis();
+    recovery_hold_unsaved_ = !persist_stop_recovery_();
+    if (!recovery_hold_unsaved_) publish_stop_recovery_();
+    return;
+  }
   if (!recovery_held() || !stop_recovery_.reading() || !vehicle_ || !is_connected()
       || key_rejected_ || vehicle_->pending_command_count() || millis()-recovery_last_poll_ < 2000) return;
   recovery_last_poll_ = millis();

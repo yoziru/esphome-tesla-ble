@@ -194,6 +194,7 @@ private:
     StopRecoveryProtocol stop_recovery_;
     text_sensor::TextSensor *recovery_proof_{nullptr};
     uint32_t recovery_last_poll_{0};
+    bool recovery_hold_unsaved_{false};
     std::string recovery_last_uuid_;
     void setup_stop_recovery_();
     bool persist_stop_recovery_();

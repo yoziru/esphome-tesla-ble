@@ -378,9 +378,32 @@ static void recovery_transaction() {
   resumed.request_stop_recovery("commit:"+nonce);
   CHECK(!resumed.recovery_held()); // duplicate commit does not replay controls
   const auto count = resumed.vehicle_->pending_command_count();
+  // A hold that cannot be saved stops controls at once, but is not reported
+  // as held: a reboot at this point would still load the released record.
+  host_nvs_fail = true;
   resumed.request_stop_recovery("hold:"+nonce);
   CHECK(resumed.recovery_held());
+  CHECK(proof.state.find("\"m\":\"r\"") != std::string::npos);
   resumed.loop(); CHECK(resumed.vehicle_->pending_command_count() == count);
+  host_millis += 2000; resumed.update();
+  CHECK(proof.state.find("\"m\":\"r\"") != std::string::npos);
+  {
+    TeslaBLEVehicle unsaved;
+    host_nvs_fail = false;
+    unsaved.set_vin("5YJ30123456789ABC"); unsaved.set_recovery_proof(&proof); unsaved.setup();
+    CHECK(!unsaved.recovery_held()); // why the unsaved hold must not be reported
+  }
+  // The write is retried until it succeeds; only then is the hold reported
+  // and kept across a reboot.
+  host_millis += 2000; resumed.update();
+  CHECK(resumed.recovery_held());
+  CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  resumed.loop(); CHECK(resumed.vehicle_->pending_command_count() == count);
+  {
+    TeslaBLEVehicle held_boot;
+    held_boot.set_vin("5YJ30123456789ABC"); held_boot.set_recovery_proof(&proof); held_boot.setup();
+    CHECK(held_boot.recovery_held());
+  }
 
   TeslaBLEVehicle wrong_vin;
   wrong_vin.set_vin("5YJ30123456789ABD"); wrong_vin.set_recovery_proof(&proof); wrong_vin.setup();
