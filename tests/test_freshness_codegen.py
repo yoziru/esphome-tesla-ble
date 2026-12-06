@@ -46,6 +46,16 @@ def main():
             r"App\.register_sensor\(tesla_charger_power_sensor,.*//.*\bdc:power\b.*\buom:" + unit + r"\b",
             source,
         ), fixture
+        # The S3 override's filter must reach the opted-in sensor, too.
+        charger_filters = re.findall(r"tesla_charger_power_sensor->add_filters?\(\{?(\w+)", source)
+        if fixture == "charging_freshness_s3.yml":
+            assert len(charger_filters) == 1, fixture
+            assert re.search(
+                r"new\(" + charger_filters[0] + r"\) sensor::MultiplyFilter\(\[\]\(\) -> float \{\s*return 1000\.0f;",
+                source,
+            ), fixture
+        else:
+            assert not charger_filters, fixture
         assert re.search(r"sensor::Sensor \*const tesla_charger_power_sensor\b", source), fixture
         assert 'set_sensor("charger_power", tesla_charger_power_sensor)' in source, fixture
         expected = str(enabled).lower()
@@ -96,7 +106,7 @@ def main():
             assert 'received.strftime("%Y-%m-%dT%H:%M:%SZ")' in source, fixture
         else:
             assert "charger_power_received" not in source, fixture
-    print("OK: default and opt-in IDs, unit overrides, raw callback, shared clock and timestamp codegen")
+    print("OK: default and opt-in IDs, unit and filter overrides, raw callback, shared clock and timestamp codegen")
 
 
 if __name__ == "__main__":
