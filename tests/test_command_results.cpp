@@ -1,4 +1,5 @@
 #include "test_helper.h"
+#include <esphome/core/application.h>
 #include "tesla_ble_vehicle.h"
 
 using namespace esphome;
@@ -324,6 +325,22 @@ static void recovery_transaction() {
   original.set_charging_state(true);
   CHECK(original.vehicle_->pending_command_count() > 0);
   const std::string nonce(32, 'a');
+  Fixture disabled;
+  disabled.component.request_stop_recovery("prepare:"+nonce);
+  CHECK(!disabled.component.recovery_held());
+  CHECK(!disabled.component.vehicle_->correlated_charge_state_callback_);
+  const auto reboots = App.reboots;
+  host_nvs_fail = true;
+  const auto idle = proof.state;
+  original.request_stop_recovery("prepare:"+std::string(32, 'c'));
+  CHECK(original.recovery_held());
+  CHECK(host_nvs_record.empty());
+  CHECK(proof.state == idle);
+  host_nvs_fail = false;
+  host_millis += 2000;
+  original.update();
+  CHECK(!host_nvs_record.empty());
+  CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
   original.request_stop_recovery("prepare:"+nonce);
   CHECK(original.recovery_held());
   CHECK(!original.recovery_can_process());
@@ -335,6 +352,10 @@ static void recovery_transaction() {
   CHECK(original.vehicle_->pending_command_count() == pending);
   CHECK(!host_nvs_record.empty());
 
+  host_millis += 100;
+  original.run_timeouts();
+  CHECK(App.reboots == reboots + 1);
+
   // Simulated process reboot retains NVS but no old executable library work.
   TeslaBLEVehicle rebooted;
   rebooted.set_vin("5YJ30123456789ABC"); rebooted.set_recovery_proof(&proof); rebooted.setup();
@@ -342,33 +363,67 @@ static void recovery_transaction() {
   CHECK(rebooted.stop_recovery_.phase == 'q');
   CHECK(rebooted.vehicle_->pending_command_count() == 0);
   CHECK(rebooted.stop_recovery_.boot != original.stop_recovery_.boot);
+  CHECK(bool(rebooted.vehicle_->correlated_charge_state_callback_));
   auto state = stopped_sample();
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  CHECK(rebooted.stop_recovery_.sequence == 0);
   host_millis += 2000;
-  rebooted.read_stop_recovery_sample_(state);
+  rebooted.vehicle_->charge_state_callback_(state);
+  CHECK(rebooted.stop_recovery_.sequence == 0);
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
   CHECK(rebooted.stop_recovery_.sequence == 1);
   host_millis += 500;
-  rebooted.read_stop_recovery_sample_(state);
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  CHECK(rebooted.stop_recovery_.sequence == 1);
   CHECK(rebooted.stop_recovery_.phase == 'q'); // answers under a second apart count once
   host_millis += 2000;
-  rebooted.read_stop_recovery_sample_(state);
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
   CHECK(rebooted.stop_recovery_.phase == 'v');
+  // Incomplete and active readbacks each break the chain.
+  state.charging_state.which_type = CarServer_ChargeState_ChargingState_Charging_tag;
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  CHECK(rebooted.stop_recovery_.zero_samples == 0);
+  state = stopped_sample();
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  state.which_optional_charger_power = 0;
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  CHECK(rebooted.stop_recovery_.zero_samples == 0);
+  state = stopped_sample();
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  state.optional_charger_actual_current.charger_actual_current = 1;
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  CHECK(rebooted.stop_recovery_.zero_samples == 0);
+  state = stopped_sample();
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  host_millis += 5001;
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  rebooted.request_stop_recovery("commit:"+nonce);
+  CHECK(rebooted.recovery_held());
+  CHECK(rebooted.stop_recovery_.zero_samples == 1);
+  host_millis += 2000;
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
+  host_millis += 3001;  // The second report is fresh but the first has expired.
+  rebooted.request_stop_recovery("commit:"+nonce);
+  CHECK(rebooted.recovery_held());
+  rebooted.vehicle_->correlated_charge_state_callback_(state);
   CHECK(proof.state.find("\"a\":0") != std::string::npos);
   CHECK(proof.state.find("\"m\":\"v\"") != std::string::npos);
+  CHECK(!rebooted.stop_recovery_.can_release(nonce, uint64_t(host_millis) + (uint64_t(1) << 32)));
   rebooted.request_stop_recovery("commit:"+std::string(32, 'b'));
   CHECK(rebooted.recovery_held());
-  host_nvs_fail = true;
+  host_nvs_commit_fail = true;
   rebooted.request_stop_recovery("commit:"+nonce);
   CHECK(rebooted.recovery_held());
   CHECK(rebooted.stop_recovery_.phase == 'h');
-  host_nvs_fail = false;
+  host_nvs_commit_fail = false;
 
   // A failed commit cannot become unlocked on boot. The same recovery nonce
   // is retained, and new native observations allow a later idempotent commit.
   TeslaBLEVehicle resumed;
   resumed.set_vin("5YJ30123456789ABC"); resumed.set_recovery_proof(&proof); resumed.setup();
   CHECK(resumed.recovery_held());
-  host_millis += 2000; resumed.read_stop_recovery_sample_(state);
-  host_millis += 2000; resumed.read_stop_recovery_sample_(state);
+  host_millis += 2000; resumed.vehicle_->correlated_charge_state_callback_(state);
+  host_millis += 2000; resumed.vehicle_->correlated_charge_state_callback_(state);
   CHECK(resumed.stop_recovery_.phase == 'v');
   resumed.request_stop_recovery("commit:"+nonce);
   CHECK(!resumed.recovery_held());

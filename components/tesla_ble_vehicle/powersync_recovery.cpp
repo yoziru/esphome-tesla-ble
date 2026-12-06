@@ -4,6 +4,7 @@
 #include <esphome/core/application.h>
 #include <esphome/components/json/json_util.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <nvs.h>
 
 namespace esphome { namespace tesla_ble_vehicle {
@@ -22,6 +23,8 @@ void TeslaBLEVehicle::setup_stop_recovery_() {
     if (result != ESP_ERR_NVS_NOT_FOUND && (result != ESP_OK || size != sizeof(stored))) stored.magic = 0;
     nvs_close(handle);
   }
+  recovery_last_poll_ = millis();
+  recovery_ready_ms_ = esp_timer_get_time() / 1000 + 2000;
   stop_recovery_.load(stored, boot);
   if (stop_recovery_.locked() && vin_ != stop_recovery_.saved.vin) stop_recovery_.held();
   publish_stop_recovery_();
@@ -61,7 +64,9 @@ void TeslaBLEVehicle::request_stop_recovery(const std::string &request) {
     if (!stop_recovery_.prepare(nonce)) return;
     vin_.copy(stop_recovery_.saved.vin, 17); stop_recovery_.saved.vin[17] = 0;
     if (!persist_stop_recovery_()) {
-      stop_recovery_.held(); publish_stop_recovery_(); return;
+      stop_recovery_.held();
+      recovery_hold_unsaved_ = true;
+      return;
     }
     recovery_hold_unsaved_ = false;
     publish_stop_recovery_();
@@ -69,7 +74,7 @@ void TeslaBLEVehicle::request_stop_recovery(const std::string &request) {
     // The new process loads the durable read-only hold before controls run.
     this->set_timeout("ps_recovery_reboot", 100, []() { App.safe_reboot(); });
   } else if (nonce == stop_recovery_.saved.nonce && action == "commit"
-             && stop_recovery_.can_release(nonce, millis())) {
+             && stop_recovery_.can_release(nonce, esp_timer_get_time() / 1000)) {
     stop_recovery_.saved.locked = false;
     if (!persist_stop_recovery_()) {
       stop_recovery_.saved.locked = true;
@@ -103,9 +108,11 @@ void TeslaBLEVehicle::poll_stop_recovery_() {
 }
 
 void TeslaBLEVehicle::read_stop_recovery_sample_(const CarServer_ChargeState &charge) {
-  if (!stop_recovery_.reading()) return;
-  bool complete = charge.has_charging_state && charge.which_optional_charger_actual_current
-      && charge.which_optional_charger_power;
+  const uint64_t now_ms = esp_timer_get_time() / 1000;
+  if (!stop_recovery_.reading() || now_ms < recovery_ready_ms_) return;
+  const bool complete = charge.has_charging_state
+      && charge.which_optional_charger_actual_current == CarServer_ChargeState_charger_actual_current_tag
+      && charge.which_optional_charger_power == CarServer_ChargeState_charger_power_tag;
   char stopped = '?';
   float current = NAN, power = NAN;
   if (complete) {
@@ -119,7 +126,7 @@ void TeslaBLEVehicle::read_stop_recovery_sample_(const CarServer_ChargeState &ch
       default: break;
     }
   }
-  if (stop_recovery_.sample(millis(), complete, stopped, current, power)) publish_stop_recovery_();
+  if (stop_recovery_.sample(now_ms, complete, stopped, current, power)) publish_stop_recovery_();
 }
 
 }} // namespace esphome::tesla_ble_vehicle

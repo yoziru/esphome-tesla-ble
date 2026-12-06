@@ -193,6 +193,7 @@ public:
 private:
     StopRecoveryProtocol stop_recovery_;
     text_sensor::TextSensor *recovery_proof_{nullptr};
+    uint64_t recovery_ready_ms_{0};
     uint32_t recovery_last_poll_{0};
     bool recovery_hold_unsaved_{false};
     void setup_stop_recovery_();

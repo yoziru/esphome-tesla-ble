@@ -41,7 +41,9 @@ class StopRecoveryProtocol {
   std::string boot;
   // i=idle, p=reboot pending, h=held, q=read only, v=verified, r=released.
   char phase{'i'};
-  uint32_t sequence{0}, sample_ms{0}, last_counted_ms{0};
+  uint32_t sequence{0}, sample_ms{0};
+  uint64_t previous_counted_ms{0}, last_counted_ms{0};
+  static constexpr uint32_t FRESH_MS = 5000;
   uint8_t zero_samples{0};
   char stopped_state{'?'};
 
@@ -82,21 +84,25 @@ class StopRecoveryProtocol {
 
   // One call per authenticated vehicle answer to a new request; the library
   // drops unsolicited, replayed and unencrypted charge states before this.
-  bool sample(uint32_t now_ms, bool complete,
+  bool sample(uint64_t now_ms, bool complete,
               char charge_state, float actual_amps, float power_kw) {
     if (!reading()) return false;
-    if (sequence == std::numeric_limits<uint32_t>::max()) {
-      phase = 'h'; return false;
-    }
-    ++sequence;
-    sample_ms = now_ms;
     const bool zero = complete && std::isfinite(actual_amps) && actual_amps == 0
         && std::isfinite(power_kw) && power_kw == 0
         && (charge_state == 'S' || charge_state == 'C' || charge_state == 'D' || charge_state == 'N');
+    // A closely spaced confirmation cannot advance the published proof.
+    if (zero && zero_samples && now_ms - last_counted_ms < 1000) return false;
+    if (sequence == std::numeric_limits<uint32_t>::max()) {
+      held();
+      return true;
+    }
+    ++sequence;
+    sample_ms = static_cast<uint32_t>(now_ms);
     if (!zero) {
       zero_samples = 0; phase = 'q'; stopped_state = '?';
-    } else if (zero_samples == 0 || uint32_t(now_ms - last_counted_ms) >= 1000) {
-      if (zero_samples < 2) ++zero_samples;
+    } else {
+      previous_counted_ms = last_counted_ms;
+      zero_samples = zero_samples && (now_ms - last_counted_ms) <= FRESH_MS ? 2 : 1;
       last_counted_ms = now_ms;
       stopped_state = charge_state;
       phase = zero_samples >= 2 ? 'v' : 'q';
@@ -104,9 +110,9 @@ class StopRecoveryProtocol {
     return true;
   }
 
-  bool can_release(const std::string &nonce, uint32_t now_ms) const {
+  bool can_release(const std::string &nonce, uint64_t now_ms) const {
     return reading() && phase == 'v' && nonce == saved.nonce && zero_samples == 2
-        && uint32_t(now_ms - sample_ms) <= 5000;
+        && (now_ms - previous_counted_ms) <= FRESH_MS;
   }
 
   void released() { saved.locked = false; phase = 'r'; }
