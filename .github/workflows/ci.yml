@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: yoziru/tesla-ble
-          ref: v6.5.0
+          ref: v6.6.0
           path: tesla-ble-library
       - name: Run tests
         env:
@@ -39,8 +39,6 @@ jobs:
   ci:
     name: Building ${{ matrix.file }}${{ matrix.idf != '5.5.6' && format(' (ESP-IDF {0})', matrix.idf) || '' }}
     runs-on: ubuntu-latest
-    # Stays non-blocking until tesla-ble's Mbed TLS 4 port (yoziru/tesla-ble#129) lands.
-    continue-on-error: ${{ startsWith(matrix.idf, '6.') }}
     strategy:
       fail-fast: false
       matrix:
