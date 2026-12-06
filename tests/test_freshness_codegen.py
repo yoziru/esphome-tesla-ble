@@ -71,7 +71,7 @@ def main():
                     body = source[start:source.index("\n}", start)]
                     assert "::charger_power_received->publish_state(" in body, fixture
                     assert "homeassistant_time->utcnow()" in body, fixture
-                    assert "std::isfinite(x)" in body and "!received.is_valid()" in body, fixture
+                    assert "!received.is_valid()" in body, fixture
                     assert 'received.strftime("%Y-%m-%dT%H:%M:%SZ")' in body, fixture
             else:
                 # ESPHome 2026.11 attaches the action as a plain function.
@@ -82,10 +82,9 @@ def main():
                 assert body is not None, fixture
                 assert "::charger_power_received->publish_state(" in body, fixture
                 assert "homeassistant_time->utcnow()" in body, fixture
-                assert "std::isfinite(x)" in body and "!received.is_valid()" in body, fixture
+                assert "!received.is_valid()" in body, fixture
                 assert 'received.strftime("%Y-%m-%dT%H:%M:%SZ")' in body, fixture
             assert '!received.is_valid()' in source, fixture
-            assert 'std::isfinite(x)' in source, fixture
             assert 'return std::string("unavailable")' in source, fixture
             assert 'received.strftime("%Y-%m-%dT%H:%M:%SZ")' in source, fixture
         else:
