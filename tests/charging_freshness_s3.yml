@@ -5,3 +5,11 @@ substitutions:
   device_name: ble-freshness-s3
   board: esp32-s3-devkitc-1
   variant: ESP32S3
+
+# An explicit unit on the opted-in sensor wins over the component's kW default.
+# Receipts still fire on the raw vehicle value, before this filter.
+tesla_ble_vehicle:
+  charger_power:
+    unit_of_measurement: W
+    filters:
+      - multiply: 1000

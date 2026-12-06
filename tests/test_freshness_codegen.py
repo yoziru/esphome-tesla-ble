@@ -39,6 +39,13 @@ def main():
         ("charging_freshness_s3.yml", "ble-freshness-s3", True),
     ):
         source = generate(fixture, device_name)
+        unit = "W" if fixture == "charging_freshness_s3.yml" else "kW"
+        # ESPHome packs unit and device class into register_sensor() and
+        # annotates the packed values in a trailing comment.
+        assert re.search(
+            r"App\.register_sensor\(tesla_charger_power_sensor,.*//.*\bdc:power\b.*\buom:" + unit + r"\b",
+            source,
+        ), fixture
         assert re.search(r"sensor::Sensor \*const tesla_charger_power_sensor\b", source), fixture
         assert 'set_sensor("charger_power", tesla_charger_power_sensor)' in source, fixture
         expected = str(enabled).lower()
@@ -89,7 +96,7 @@ def main():
             assert 'received.strftime("%Y-%m-%dT%H:%M:%SZ")' in source, fixture
         else:
             assert "charger_power_received" not in source, fixture
-    print("OK: default and opt-in IDs, raw callback, shared clock and timestamp codegen")
+    print("OK: default and opt-in IDs, unit overrides, raw callback, shared clock and timestamp codegen")
 
 
 if __name__ == "__main__":

@@ -396,14 +396,15 @@ async def create_sensor(var, definition, overrides=None):
     """Create a sensor and register with TeslaBLEVehicle using generic setter."""
     config = _base_config(definition, sensor.Sensor, "sensor")
     config[CONF_FORCE_UPDATE] = False
-    if overrides:
-        # sensor_schema() supplies a generated ID; keep the component's stable ID.
-        config.update({key: value for key, value in overrides.items() if key != CONF_ID})
     if "unit" in definition:
         config[CONF_UNIT_OF_MEASUREMENT] = definition["unit"]
     if "accuracy_decimals" in definition:
         config[CONF_ACCURACY_DECIMALS] = definition["accuracy_decimals"]
     config = _with_device_class(config, sensor, definition)
+    if overrides:
+        # Explicit user settings win over the definition's defaults, but
+        # sensor_schema() supplies a generated ID; keep the component's stable ID.
+        config.update({key: value for key, value in overrides.items() if key != CONF_ID})
     sens = await sensor.new_sensor(config)
     cg.add(var.set_sensor(definition["id"], sens))
     return sens
