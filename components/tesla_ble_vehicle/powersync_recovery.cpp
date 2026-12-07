@@ -20,7 +20,9 @@ void TeslaBLEVehicle::setup_stop_recovery_() {
     stored.magic = 0;
   } else {
     auto result = nvs_get_blob(handle, "recovery", &stored, &size);
-    if (result != ESP_ERR_NVS_NOT_FOUND && (result != ESP_OK || size != sizeof(stored))) stored.magic = 0;
+    // ESPHome can erase the NVS partition before component setup. An absent
+    // record cannot tell a first boot from a previously held bridge.
+    if (result != ESP_OK || size != sizeof(stored)) stored.magic = 0;
     nvs_close(handle);
   }
   recovery_last_poll_ = millis();

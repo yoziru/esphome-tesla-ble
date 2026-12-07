@@ -11,6 +11,12 @@ matching TeslaBLE revision exposing correlated native charge reports. Existing
 configurations without the optional recovery field retain their original
 control behaviour and remain compatible with the existing library API.
 
+Pair the bridge before enabling `recovery_proof` for inventory recovery. With
+the adapter enabled, missing or unreadable recovery storage starts the bridge
+in a control hold. This includes the first opt-in boot and a boot after ESPHome
+erases NVS. Recovery stays held if the original pairing or affected inventory
+cannot be established.
+
 Recovery records current-state convergence; it does not reconstruct an old
 command outcome or claim a vehicle queue-drain guarantee. The operator must
 use the complete PowerSync inventory transaction to release a held bridge.

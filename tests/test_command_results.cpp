@@ -318,6 +318,15 @@ static CarServer_ChargeState stopped_sample() {
 
 static void recovery_transaction() {
   host_nvs_record.clear(); host_nvs_pending.clear(); host_nvs_fail = false;
+  // Start with an already commissioned bridge, as after a successful release.
+  StopRecoveryStore released{};
+  released.generation = 1;
+  std::string(32, 'd').copy(released.nonce, 32);
+  std::string(16, 'e').copy(released.previous_boot, 16);
+  std::string("5YJ30123456789ABC").copy(released.vin, 17);
+  CHECK(nvs_set_blob(1, "recovery", &released, sizeof(released)) == ESP_OK);
+  CHECK(nvs_commit(1) == ESP_OK);
+  const auto initial_record = host_nvs_record;
   text_sensor::TextSensor proof;
   TeslaBLEVehicle original;
   original.set_vin("5YJ30123456789ABC"); original.set_recovery_proof(&proof); original.setup();
@@ -334,7 +343,7 @@ static void recovery_transaction() {
   const auto idle = proof.state;
   original.request_stop_recovery("prepare:"+std::string(32, 'c'));
   CHECK(original.recovery_held());
-  CHECK(host_nvs_record.empty());
+  CHECK(host_nvs_record == initial_record);
   CHECK(proof.state == idle);
   host_nvs_fail = false;
   host_millis += 2000;
@@ -471,6 +480,67 @@ static void recovery_transaction() {
   host_nvs_record.clear(); host_nvs_pending.clear();
 }
 
+static void recovery_after_storage_loss() {
+  host_nvs_record.clear(); host_nvs_pending.clear();
+  text_sensor::TextSensor proof;
+  constexpr auto vin = "5YJ30123456789ABC";
+  const std::string original_nonce(32, 'a');
+  const std::string new_nonce(32, 'b');
+
+  TeslaBLEVehicle original;
+  original.set_vin(vin);
+  original.set_recovery_proof(&proof);
+  original.setup();
+  CHECK(original.recovery_held());
+  CHECK(!original.recovery_can_process());
+  original.request_stop_recovery("prepare:" + original_nonce);
+  CHECK(original.stop_recovery_.phase == 'p');
+  CHECK(!host_nvs_record.empty());
+
+  // ESPHome may erase and reopen NVS before component setup. This boot
+  // sees working storage with no record, rather than a storage API error.
+  host_nvs_record.clear(); host_nvs_pending.clear();
+  TeslaBLEVehicle restarted;
+  restarted.set_vin(vin);
+  restarted.set_recovery_proof(&proof);
+  restarted.setup();
+  CHECK(restarted.recovery_held());
+  CHECK(!restarted.recovery_can_process());
+  CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  restarted.vehicle_->set_connected(true);
+  restarted.vehicle_->set_awake(true);
+  restarted.set_charging_state(true);
+  CHECK(restarted.vehicle_->pending_command_count() == 0);
+  restarted.request_stop_recovery("commit:" + original_nonce);
+  CHECK(restarted.recovery_held());
+
+  restarted.request_stop_recovery("prepare:" + new_nonce);
+  CHECK(restarted.stop_recovery_.phase == 'p');
+  CHECK(!host_nvs_record.empty());
+  TeslaBLEVehicle reconciled;
+  reconciled.set_vin(vin);
+  reconciled.set_recovery_proof(&proof);
+  reconciled.setup();
+  const auto state = stopped_sample();
+  host_millis += 2000;
+  reconciled.vehicle_->correlated_charge_state_callback_(state);
+  reconciled.request_stop_recovery("commit:" + new_nonce);
+  CHECK(reconciled.recovery_held());
+  host_millis += 2000;
+  reconciled.vehicle_->correlated_charge_state_callback_(state);
+  reconciled.request_stop_recovery("commit:" + original_nonce);
+  CHECK(reconciled.recovery_held());
+  reconciled.request_stop_recovery("commit:" + new_nonce);
+  CHECK(!reconciled.recovery_held());
+
+  TeslaBLEVehicle released_boot;
+  released_boot.set_vin(vin);
+  released_boot.set_recovery_proof(&proof);
+  released_boot.setup();
+  CHECK(!released_boot.recovery_held());
+  host_nvs_record.clear(); host_nvs_pending.clear();
+}
+
 int main() {
   command_outcomes();
   warnings_and_pairing();
@@ -478,5 +548,6 @@ int main() {
   active_observations_expire();
   charge_port_edges();
   recovery_transaction();
+  recovery_after_storage_loss();
   return test_summary();
 }
