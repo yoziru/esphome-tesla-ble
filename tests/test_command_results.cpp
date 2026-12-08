@@ -344,12 +344,16 @@ static void recovery_transaction() {
   original.request_stop_recovery("prepare:"+std::string(32, 'c'));
   CHECK(original.recovery_held());
   CHECK(host_nvs_record == initial_record);
-  CHECK(proof.state == idle);
+  // The operator sees the hold, marked as not yet durable.
+  CHECK(proof.state != idle);
+  CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  CHECK(proof.state.find("\"unsaved\"") != std::string::npos);
   host_nvs_fail = false;
   host_millis += 2000;
   original.update();
   CHECK(!host_nvs_record.empty());
   CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  CHECK(proof.state.find("\"unsaved\"") == std::string::npos);
   original.request_stop_recovery("prepare:"+nonce);
   CHECK(original.recovery_held());
   CHECK(!original.recovery_can_process());
@@ -443,26 +447,29 @@ static void recovery_transaction() {
   resumed.request_stop_recovery("commit:"+nonce);
   CHECK(!resumed.recovery_held()); // duplicate commit does not replay controls
   const auto count = resumed.vehicle_->pending_command_count();
-  // A hold that cannot be saved stops controls at once, but is not reported
-  // as held: a reboot at this point would still load the released record.
+  // A hold that cannot be saved stops controls at once and is reported as
+  // unsaved: a reboot at this point would still load the released record.
   host_nvs_fail = true;
   resumed.request_stop_recovery("hold:"+nonce);
   CHECK(resumed.recovery_held());
-  CHECK(proof.state.find("\"m\":\"r\"") != std::string::npos);
+  CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  CHECK(proof.state.find("\"unsaved\"") != std::string::npos);
   resumed.loop(); CHECK(resumed.vehicle_->pending_command_count() == count);
   host_millis += 2000; resumed.update();
-  CHECK(proof.state.find("\"m\":\"r\"") != std::string::npos);
+  CHECK(proof.state.find("\"unsaved\"") != std::string::npos);
   {
+    text_sensor::TextSensor unsaved_proof;
     TeslaBLEVehicle unsaved;
     host_nvs_fail = false;
-    unsaved.set_vin("5YJ30123456789ABC"); unsaved.set_recovery_proof(&proof); unsaved.setup();
-    CHECK(!unsaved.recovery_held()); // why the unsaved hold must not be reported
+    unsaved.set_vin("5YJ30123456789ABC"); unsaved.set_recovery_proof(&unsaved_proof); unsaved.setup();
+    CHECK(!unsaved.recovery_held()); // why the unsaved hold must be marked
   }
-  // The write is retried until it succeeds; only then is the hold reported
-  // and kept across a reboot.
+  // The write is retried until it succeeds; only then is the mark removed
+  // and the hold kept across a reboot.
   host_millis += 2000; resumed.update();
   CHECK(resumed.recovery_held());
   CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  CHECK(proof.state.find("\"unsaved\"") == std::string::npos);
   resumed.loop(); CHECK(resumed.vehicle_->pending_command_count() == count);
   {
     TeslaBLEVehicle held_boot;
@@ -541,6 +548,59 @@ static void recovery_after_storage_loss() {
   host_nvs_record.clear(); host_nvs_pending.clear();
 }
 
+static void recovery_read_window() {
+  host_nvs_record.clear(); host_nvs_pending.clear();
+  constexpr auto vin = "5YJ30123456789ABC";
+  const std::string nonce(32, 'a');
+  text_sensor::TextSensor proof;
+  TeslaBLEVehicle original;
+  original.set_vin(vin); original.set_recovery_proof(&proof); original.setup();
+  original.request_stop_recovery("prepare:" + nonce);
+
+  TeslaBLEVehicle bridge;
+  bridge.set_vin(vin); bridge.set_recovery_proof(&proof); bridge.setup();
+  bridge.request_stop_recovery("read:" + nonce);  // nothing is parked yet
+  CHECK(bridge.stop_recovery_.phase == 'q');
+  host_millis += StopRecoveryProtocol::READ_WINDOW_MS - 1;
+  bridge.update();
+  CHECK(bridge.stop_recovery_.reading());
+  // Abandoned recovery: reads stop, controls stay held.
+  host_millis += 1;
+  bridge.update();
+  CHECK(bridge.recovery_held());
+  CHECK(!bridge.recovery_can_process());
+  CHECK(proof.state.find("\"m\":\"h\"") != std::string::npos);
+  CHECK(proof.state.find("\"parked\"") != std::string::npos);
+  const auto state = stopped_sample();
+  bridge.vehicle_->correlated_charge_state_callback_(state);
+  CHECK(bridge.stop_recovery_.sequence == 0);
+  bridge.request_stop_recovery("commit:" + nonce);
+  CHECK(bridge.recovery_held());
+  bridge.request_stop_recovery("read:" + std::string(32, 'b'));
+  CHECK(!bridge.stop_recovery_.reading());
+
+  // The same nonce opens one more window, which still needs two new answers.
+  bridge.request_stop_recovery("read:" + nonce);
+  CHECK(bridge.stop_recovery_.phase == 'q');
+  CHECK(proof.state.find("\"parked\"") == std::string::npos);
+  bridge.update();
+  CHECK(bridge.stop_recovery_.reading());
+  host_millis += 2000;
+  bridge.vehicle_->correlated_charge_state_callback_(state);
+  bridge.request_stop_recovery("commit:" + nonce);
+  CHECK(bridge.recovery_held());
+  host_millis += 2000;
+  bridge.vehicle_->correlated_charge_state_callback_(state);
+  bridge.request_stop_recovery("commit:" + nonce);
+  CHECK(!bridge.recovery_held());
+
+  // An explicit hold is not a parked read, so it cannot be resumed by "read".
+  bridge.request_stop_recovery("hold:" + nonce);
+  bridge.request_stop_recovery("read:" + nonce);
+  CHECK(bridge.stop_recovery_.phase == 'h');
+  host_nvs_record.clear(); host_nvs_pending.clear();
+}
+
 int main() {
   command_outcomes();
   warnings_and_pairing();
@@ -549,5 +609,6 @@ int main() {
   charge_port_edges();
   recovery_transaction();
   recovery_after_storage_loss();
+  recovery_read_window();
   return test_summary();
 }

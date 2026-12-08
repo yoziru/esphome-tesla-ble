@@ -105,10 +105,10 @@ void TeslaBLEVehicle::initialize_managers() {
 #endif
   });
 
-#if defined(USE_POWERSYNC_BLE_RECOVERY) && !defined(TESLABLE_CORRELATED_CHARGE_STATE)
+#ifdef USE_POWERSYNC_BLE_RECOVERY
+#ifndef TESLABLE_CORRELATED_CHARGE_STATE
 #error "PowerSync recovery requires the matching TeslaBLE library with correlated charge reports"
 #endif
-#ifdef TESLABLE_CORRELATED_CHARGE_STATE
   if (recovery_proof_ != nullptr) {
     vehicle_->set_correlated_charge_state_callback(
         [this](const CarServer_ChargeState &state) {

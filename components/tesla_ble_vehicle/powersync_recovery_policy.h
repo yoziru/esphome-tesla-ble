@@ -44,6 +44,8 @@ class StopRecoveryProtocol {
   uint32_t sequence{0}, sample_ms{0};
   uint64_t previous_counted_ms{0}, last_counted_ms{0};
   static constexpr uint32_t FRESH_MS = 5000;
+  // Vehicle reads may wake the car; stop them if no release arrives in time.
+  static constexpr uint32_t READ_WINDOW_MS = 300000;
   uint8_t zero_samples{0};
   char stopped_state{'?'};
 
@@ -117,6 +119,7 @@ class StopRecoveryProtocol {
 
   void released() { saved.locked = false; phase = 'r'; }
   void held() { saved.locked = true; phase = 'h'; }
+  void resume_reading() { phase = 'q'; zero_samples = 0; stopped_state = '?'; }
 };
 
 }}  // namespace esphome::tesla_ble_vehicle

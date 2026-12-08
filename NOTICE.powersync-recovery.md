@@ -20,3 +20,8 @@ cannot be established.
 Recovery records current-state convergence; it does not reconstruct an old
 command outcome or claim a vehicle queue-drain guarantee. The operator must
 use the complete PowerSync inventory transaction to release a held bridge.
+
+While held after a recovery reboot, the bridge polls the car's charge state and
+may wake it. Polling stops five minutes after boot if nothing was released; the
+control hold stays. A new recovery request, or `read:` with the same nonce,
+starts another five-minute window, as does a reboot.

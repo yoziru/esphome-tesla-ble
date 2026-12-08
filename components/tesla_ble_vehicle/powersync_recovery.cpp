@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Optional PowerSync operational recovery adapter for the yoziru component.
 #include "tesla_ble_vehicle.h"
+
+#ifdef USE_POWERSYNC_BLE_RECOVERY
 #include <esphome/core/application.h>
+#include <esphome/core/log.h>
 #include <esphome/components/json/json_util.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -25,7 +28,7 @@ void TeslaBLEVehicle::setup_stop_recovery_() {
     if (result != ESP_OK || size != sizeof(stored)) stored.magic = 0;
     nvs_close(handle);
   }
-  recovery_last_poll_ = millis();
+  recovery_last_poll_ = recovery_read_started_ = millis();
   recovery_ready_ms_ = esp_timer_get_time() / 1000 + 2000;
   stop_recovery_.load(stored, boot);
   if (stop_recovery_.locked() && vin_ != stop_recovery_.saved.vin) stop_recovery_.held();
@@ -49,6 +52,8 @@ void TeslaBLEVehicle::publish_stop_recovery_() {
     root["n"] = p.saved.nonce; root["g"] = p.saved.generation;
     root["m"] = std::string(1, p.phase); root["i"] = vin_;
     root["s"] = p.sequence; root["t"] = p.sample_ms;
+    if (recovery_hold_unsaved_) root["unsaved"] = true;
+    if (recovery_reads_parked_) root["parked"] = true;
     if (p.zero_samples == 2 && (p.phase == 'v' || p.phase == 'r')) {
       root["a"] = 0; root["w"] = 0; root["c"] = std::string(1, p.stopped_state);
     }
@@ -67,7 +72,9 @@ void TeslaBLEVehicle::request_stop_recovery(const std::string &request) {
     vin_.copy(stop_recovery_.saved.vin, 17); stop_recovery_.saved.vin[17] = 0;
     if (!persist_stop_recovery_()) {
       stop_recovery_.held();
+      // Controls are already held, so say so, but mark the hold as not durable.
       recovery_hold_unsaved_ = true;
+      publish_stop_recovery_();
       return;
     }
     recovery_hold_unsaved_ = false;
@@ -85,10 +92,20 @@ void TeslaBLEVehicle::request_stop_recovery(const std::string &request) {
     stop_recovery_.released(); publish_stop_recovery_();
   } else if (nonce == stop_recovery_.saved.nonce && action == "hold") {
     stop_recovery_.held();
-    // Controls stop now, but the hold is published only once it is durable.
-    // Until then a reboot would load the released record, so keep retrying.
+    recovery_reads_parked_ = false;
+    // Controls stop now. Until the hold is durable a reboot would load the
+    // released record, so it is published as unsaved and the write retried.
     recovery_hold_unsaved_ = !persist_stop_recovery_();
-    if (!recovery_hold_unsaved_) publish_stop_recovery_();
+    publish_stop_recovery_();
+  } else if (nonce == stop_recovery_.saved.nonce && action == "read"
+             && stop_recovery_.locked() && recovery_reads_parked_) {
+    // Another bounded read window for the same saved generation. Release still
+    // needs two new vehicle answers.
+    recovery_reads_parked_ = false;
+    recovery_read_started_ = millis();
+    recovery_ready_ms_ = esp_timer_get_time() / 1000 + 2000;
+    stop_recovery_.resume_reading();
+    publish_stop_recovery_();
   }
 }
 
@@ -98,6 +115,16 @@ void TeslaBLEVehicle::poll_stop_recovery_() {
     recovery_last_poll_ = millis();
     recovery_hold_unsaved_ = !persist_stop_recovery_();
     if (!recovery_hold_unsaved_) publish_stop_recovery_();
+    return;
+  }
+  if (recovery_held() && stop_recovery_.reading()
+      && millis()-recovery_read_started_ >= StopRecoveryProtocol::READ_WINDOW_MS) {
+    // These polls can wake the car, so do not leave them running after an
+    // abandoned recovery. Controls stay held; "read" or "prepare" restarts.
+    stop_recovery_.held();
+    recovery_reads_parked_ = true;
+    ESP_LOGW("powersync_recovery", "No release within the read window; hold kept, vehicle reads stopped");
+    publish_stop_recovery_();
     return;
   }
   if (!recovery_held() || !stop_recovery_.reading() || !vehicle_ || !is_connected()
@@ -132,3 +159,5 @@ void TeslaBLEVehicle::read_stop_recovery_sample_(const CarServer_ChargeState &ch
 }
 
 }} // namespace esphome::tesla_ble_vehicle
+
+#endif  // USE_POWERSYNC_BLE_RECOVERY
