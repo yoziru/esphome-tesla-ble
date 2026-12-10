@@ -15,7 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yoziru/tesla-ble
+          ref: v6.7.0
+          path: tesla-ble-library
       - name: Run tests
+        env:
+          TESLA_BLE_DIR: tesla-ble-library
         run: make test
 
   dashboard:
@@ -23,12 +30,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Validate dashboard package config
         run: make validate-dashboard-config
+      - name: Verify native-power receipt package codegen
+        run: make test-freshness-codegen
 
   ci:
-    name: Building ${{ matrix.file }}
+    name: Building ${{ matrix.file }}${{ matrix.idf != '5.5.6' && format(' (ESP-IDF {0})', matrix.idf) || '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -37,6 +46,11 @@ jobs:
           - tesla-ble-esp32-generic.yml
           - tesla-ble-m5stack-atoms3.yml
           - tesla-ble-m5stack-nanoc6.yml
+          - tests/charging_freshness.yml
+          - tests/charging_freshness_s3.yml
+        idf:
+          - "5.5.6"
+          - "6.0.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Mock secrets.yaml from example
@@ -50,12 +64,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.platformio
-          key: platformio-${{ matrix.file }}-${{ steps.get_esphome_version.outputs.esphome_version }}
+          key: platformio-${{ matrix.file }}-${{ matrix.idf }}-${{ steps.get_esphome_version.outputs.esphome_version }}
           restore-keys: |
-            platformio-${{ matrix.file }}-
+            platformio-${{ matrix.file }}-${{ matrix.idf }}-
       - name: Build ESPHome firmware to verify configuration
-        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667 # v8.1.0
+        uses: esphome/build-action@1ea591a88df2ba3f54cdb205620eefea29400d2e # v8.2.0
         with:
           yaml-file: ${{ matrix.file }}
           version: ${{ steps.get_esphome_version.outputs.esphome_version }}
-
+          substitutions: |
+            esp_idf_version=${{ matrix.idf }}
