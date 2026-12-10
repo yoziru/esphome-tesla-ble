@@ -1,4 +1,5 @@
 #include "vehicle_state_manager.h"
+#include "charge_schedule_format.h"
 #include <state_text.h>
 #include "tesla_ble_vehicle.h"
 #ifdef USE_API
@@ -141,13 +142,8 @@ void VehicleStateManager::update_user_presence(VCSEC_UserPresence_E presence) {
 
 // The car's charge schedule (Tesla app > Schedule): the window that applies now or next, as "HH:MM",
 // or "none" when the car has no enabled schedule. Lets a charge controller tell a stop the schedule
-// asked for from one it may undo.
+// asked for from one it may undo. An end earlier than the start (22:00-06:00) means the window ends the next day.
 void VehicleStateManager::update_charge_schedule_state(const CarServer_ChargeScheduleState& schedule_state) {
-    auto clock_time = [](int32_t minutes) {
-        char text[6];
-        std::snprintf(text, sizeof(text), "%02d:%02d", static_cast<int>((minutes / 60) % 24), static_cast<int>(minutes % 60));
-        return std::string(text);
-    };
     if (!schedule_state.which_optional_charge_schedule_window) {
         ESP_LOGD(STATE_MANAGER_TAG, "Charge schedule: no window");
         publish_text_sensor("charge_schedule_start", "none");
@@ -161,17 +157,10 @@ void VehicleStateManager::update_charge_schedule_state(const CarServer_ChargeSch
              window.enabled, static_cast<unsigned>(window.days_of_week), window.start_enabled,
              static_cast<int>(window.start_time), window.end_enabled, static_cast<int>(window.end_time), window.one_time);
     publish_text_sensor("charge_schedule_start",
-                        window.enabled && window.start_enabled ? clock_time(window.start_time) : "none");
+                        window.enabled && window.start_enabled ? charge_schedule_clock_time(window.start_time) : "none");
     publish_text_sensor("charge_schedule_end",
-                        window.enabled && window.end_enabled ? clock_time(window.end_time) : "none");
-    // Tesla's day bits: Sunday = 1, Monday = 2 ... Saturday = 64.
-    static const char *const DAY_NAMES[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    std::string days;
-    for (int day = 0; day < 7; day++) {
-        if (window.days_of_week & (1 << day)) {
-            days += (days.empty() ? "" : ",") + std::string(DAY_NAMES[day]);
-        }
-    }
+                        window.enabled && window.end_enabled ? charge_schedule_clock_time(window.end_time) : "none");
+    const std::string days = charge_schedule_days(window.days_of_week);
     publish_text_sensor("charge_schedule_days", window.enabled && !days.empty() ? days : "none");
 }
 
