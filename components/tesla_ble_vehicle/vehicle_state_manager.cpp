@@ -775,13 +775,20 @@ void VehicleStateManager::update_charging_amps_max(int32_t new_max) {
         return;
     }
 
+    const bool raised = new_max > charging_amps_max_;
     charging_amps_max_ = new_max;
 
-    if (parent_) {
-        parent_->save_charging_amps_max_(new_max);
+    // The vehicle can report a stale, lower maximum until charging starts. Never lower the
+    // entity limit, or clients would have valid requests rejected before they reach us.
+    const bool raise_advertised = new_max > advertised_amps_max_;
+    if (raise_advertised) {
+        advertised_amps_max_ = new_max;
+        if (parent_) {
+            parent_->save_charging_amps_max_(new_max);
+        }
     }
 
-    if (charging_amps_number_) {
+    if (raise_advertised && charging_amps_number_) {
         charging_amps_number_->traits.set_max_value(static_cast<float>(new_max));
 #ifdef USE_API
         if (api::global_api_server != nullptr) {
@@ -794,6 +801,10 @@ void VehicleStateManager::update_charging_amps_max(int32_t new_max) {
 #endif
     }
     ESP_LOGI(STATE_MANAGER_TAG, "Updated max charging amps to %" PRId32 " A", new_max);
+
+    if (raised && parent_) {
+        parent_->reapply_clamped_charging_amps_();
+    }
 }
 
 // =============================================================================

@@ -303,7 +303,59 @@ static void charge_port_edges() {
   CHECK(policy() == WakePolicy::NO_WAKE_SKIP);
 }
 
+static void stale_charging_amps_max() {
+  auto report_max = [](Fixture &f, int max) {
+    CarServer_ChargeState s = CarServer_ChargeState_init_default;
+    s.which_optional_charge_current_request_max = CarServer_ChargeState_charge_current_request_max_tag;
+    s.optional_charge_current_request_max.charge_current_request_max = max;
+    f.component.vehicle_->charge_state_callback_(s);
+  };
+
+  // A lower report must not shrink the entity limit; requests are clamped instead.
+  Fixture f;
+  f.amps.set_parent(&f.component);
+  report_max(f, 16);
+  f.drain();
+  CHECK(f.amps.traits.get_max_value() == 32);
+  f.amps.control(32);
+  CHECK(f.queue().size() == 1);
+  f.complete(OperationOutcome::SUCCESS);
+  CHECK(f.amps.state == 16);
+
+  // The original request is re-applied once when the vehicle raises its maximum.
+  report_max(f, 32);
+  CHECK(f.queue().size() == 1);
+  f.complete(OperationOutcome::SUCCESS);
+  CHECK(f.amps.state == 32);
+  report_max(f, 16);
+  report_max(f, 32);
+  CHECK(f.queue().empty());
+
+  // A newer request within the limit replaces the clamped one.
+  report_max(f, 16);
+  f.amps.control(32);
+  f.amps.control(10);
+  f.drain();
+  report_max(f, 32);
+  CHECK(f.queue().empty());
+
+  // A lost connection drops the waiting request.
+  report_max(f, 16);
+  f.amps.control(32);
+  f.drain();
+  f.disconnect();
+  f.connect();
+  f.drain();
+  report_max(f, 32);
+  CHECK(f.queue().empty());
+
+  // Vehicles above the configured fallback still raise the entity limit.
+  report_max(f, 48);
+  CHECK(f.amps.traits.get_max_value() == 48);
+}
+
 int main() {
+  stale_charging_amps_max();
   command_outcomes();
   warnings_and_pairing();
   awake_probe_lifecycle();

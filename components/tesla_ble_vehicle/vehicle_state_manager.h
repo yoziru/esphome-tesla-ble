@@ -65,8 +65,8 @@ public:
     void set_steering_wheel_heat_switch(switch_::Switch* sw) { steering_wheel_heat_switch_ = sw; }
     void set_charging_amps_number(number::Number* number) {
         charging_amps_number_ = number;
-        if (number != nullptr && charging_amps_max_ > 0) {
-            number->traits.set_max_value(static_cast<float>(charging_amps_max_));
+        if (number != nullptr && advertised_amps_max_ > 0) {
+            number->traits.set_max_value(static_cast<float>(advertised_amps_max_));
         }
     }
     void set_charging_limit_number(number::Number* number) { charging_limit_number_ = number; }
@@ -144,6 +144,7 @@ public:
     void set_charging_amps_max(int max) {
         if (max <= 0) return;
         charging_amps_max_ = max;
+        advertised_amps_max_ = max;
         if (charging_amps_number_) {
             charging_amps_number_->traits.set_max_value(static_cast<float>(max));
         }
@@ -195,7 +196,8 @@ private:
     // Internal state tracking
     // ==========================================================================
     bool is_charging_{false};
-    int charging_amps_max_{0};
+    int charging_amps_max_{0};     // Latest vehicle-reported maximum; used for clamping
+    int advertised_amps_max_{0};   // Number entity maximum; only ever raised
     
     // Climate state tracking
     float current_inside_temp_{NAN};

@@ -239,6 +239,10 @@ private:
     void restore_charging_amps_max_();
     void save_charging_amps_max_(int max);
 
+    // Original request while clamped to the vehicle maximum; 0 when none is waiting.
+    int clamped_amps_request_{0};
+    void reapply_clamped_charging_amps_();
+
     // Command tracking
     void handle_command_result(const std::string &name, TeslaBLE::OperationResult result);
     void handle_key_not_paired();
