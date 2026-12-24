@@ -43,15 +43,17 @@ def main():
         # ESPHome packs unit and device class into register_sensor() and
         # annotates the packed values in a trailing comment.
         assert re.search(
-            r"App\.register_sensor\(tesla_charger_power_sensor,.*//.*\bdc:power\b.*\buom:" + unit + r"\b",
+            r"(?:register|configure)_sensor\(tesla_charger_power_sensor,.*//.*\bdc:power\b.*\buom:" + unit + r"\b",
             source,
         ), fixture
         # The S3 override's filter must reach the opted-in sensor, too.
         charger_filters = re.findall(r"tesla_charger_power_sensor->add_filters?\(\{?(\w+)", source)
         if fixture == "charging_freshness_s3.yml":
             assert len(charger_filters) == 1, fixture
+            # ESPHome 2026.12 turned a constant multiply into a generated apply function.
             assert re.search(
-                r"new\(" + charger_filters[0] + r"\) sensor::MultiplyFilter\(\[\]\(\) -> float \{\s*return 1000\.0f;",
+                r"new\(" + charger_filters[0] + r"\) sensor::MultiplyFilter\(\[\]\(\) -> float \{\s*return 1000\.0f;"
+                r"|esphome__" + charger_filters[0] + r"__fn\(float x\) \{\s*return x \* 1000\.0f;",
                 source,
             ), fixture
         else:
