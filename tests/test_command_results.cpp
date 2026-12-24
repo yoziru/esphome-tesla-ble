@@ -349,6 +349,33 @@ static void stale_charging_amps_max() {
   report_max(f, 32);
   CHECK(f.queue().empty());
 
+  // With the car's current in the report: re-send only while it is still what we clamped to.
+  auto report = [](Fixture &f, int max, int car_request) {
+    CarServer_ChargeState s = CarServer_ChargeState_init_default;
+    s.which_optional_charge_current_request_max = CarServer_ChargeState_charge_current_request_max_tag;
+    s.optional_charge_current_request_max.charge_current_request_max = max;
+    s.which_optional_charge_current_request = CarServer_ChargeState_charge_current_request_tag;
+    s.optional_charge_current_request.charge_current_request = car_request;
+    f.component.vehicle_->charge_state_callback_(s);
+  };
+  // Mobile connector, then wall connector: the request still applies.
+  report(f, 13, 32);
+  f.amps.control(32);
+  f.drain();
+  report(f, 32, 13);
+  CHECK(f.queue().size() == 1);
+  f.drain();
+
+  // The current was lowered in the car in the meantime: leave it alone, also later.
+  report(f, 13, 32);
+  f.amps.control(32);
+  f.drain();
+  report(f, 32, 10);
+  CHECK(f.queue().empty());
+  report(f, 13, 13);
+  report(f, 32, 13);
+  CHECK(f.queue().empty());
+
   // Vehicles above the configured fallback still raise the entity limit.
   report_max(f, 48);
   CHECK(f.amps.traits.get_max_value() == 48);

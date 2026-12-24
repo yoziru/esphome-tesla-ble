@@ -139,7 +139,7 @@ public:
     // ==========================================================================
     // Dynamic limits
     // ==========================================================================
-    void update_charging_amps_max(int32_t new_max);
+    void update_charging_amps_max(int32_t new_max, int car_request = -1);
     int get_charging_amps_max() const { return charging_amps_max_; }
     void set_charging_amps_max(int max) {
         if (max <= 0) return;

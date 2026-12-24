@@ -257,7 +257,10 @@ void VehicleStateManager::update_charge_state(const CarServer_ChargeState& charg
             publish_sensor("vehicle_max_charge_current", static_cast<float>(max_amps));
             if (max_amps != charging_amps_max_) {
                 ESP_LOGI(STATE_MANAGER_TAG, "Received new max charging amps: %" PRId32 " A", max_amps);
-                update_charging_amps_max(max_amps);
+                update_charging_amps_max(
+                    max_amps, charge_state.which_optional_charge_current_request
+                                  ? charge_state.optional_charge_current_request.charge_current_request
+                                  : -1);
             }
         }
     }
@@ -765,7 +768,7 @@ bool VehicleStateManager::is_sentry_mode() const {
 // Dynamic limits
 // =============================================================================
 
-void VehicleStateManager::update_charging_amps_max(int32_t new_max) {
+void VehicleStateManager::update_charging_amps_max(int32_t new_max, int car_request) {
     if (new_max <= 0) {
         ESP_LOGW(STATE_MANAGER_TAG, "Invalid max charging amps: %" PRId32 " A", new_max);
         return;
@@ -803,7 +806,7 @@ void VehicleStateManager::update_charging_amps_max(int32_t new_max) {
     ESP_LOGI(STATE_MANAGER_TAG, "Updated max charging amps to %" PRId32 " A", new_max);
 
     if (raised && parent_) {
-        parent_->reapply_clamped_charging_amps_();
+        parent_->reapply_clamped_charging_amps_(car_request);
     }
 }
 

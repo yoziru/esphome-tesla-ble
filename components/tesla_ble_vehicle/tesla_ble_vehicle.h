@@ -241,7 +241,8 @@ private:
 
     // Original request while clamped to the vehicle maximum; 0 when none is waiting.
     int clamped_amps_request_{0};
-    void reapply_clamped_charging_amps_();
+    int clamped_amps_sent_{0};
+    void reapply_clamped_charging_amps_(int car_request);
 
     // Command tracking
     void handle_command_result(const std::string &name, TeslaBLE::OperationResult result);
