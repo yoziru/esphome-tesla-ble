@@ -48,6 +48,7 @@ jobs:
           - tesla-ble-m5stack-nanoc6.yml
           - tests/charging_freshness.yml
           - tests/charging_freshness_s3.yml
+          - tests/powersync_recovery.yml
         idf:
           - "5.5.6"
           - "6.0.1"
