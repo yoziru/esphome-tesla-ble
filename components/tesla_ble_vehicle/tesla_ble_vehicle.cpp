@@ -512,6 +512,7 @@ void TeslaBLEVehicle::track(const std::string &name,
   }
   if (!vehicle_) {
     ESP_LOGE(TAG, "Cannot send command '%s': vehicle not initialized", name.c_str());
+    if (on_result) on_result(false);
     return;
   }
 
@@ -666,14 +667,16 @@ int TeslaBLEVehicle::set_charging_limit(int limit) {
 // Closure controls (VCSEC)
 // =============================================================================
 
-void TeslaBLEVehicle::lock_vehicle() {
+void TeslaBLEVehicle::lock_vehicle(std::function<void(bool)> on_result) {
   ESP_LOGI(TAG, "Lock vehicle requested");
-  track("Lock", [this](auto cb) { vehicle_->lock(std::move(cb)); });
+  track("Lock", [this](auto cb) { vehicle_->lock(std::move(cb)); },
+        std::move(on_result));
 }
 
-void TeslaBLEVehicle::unlock_vehicle() {
+void TeslaBLEVehicle::unlock_vehicle(std::function<void(bool)> on_result) {
   ESP_LOGI(TAG, "Unlock vehicle requested");
-  track("Unlock", [this](auto cb) { vehicle_->unlock(std::move(cb)); });
+  track("Unlock", [this](auto cb) { vehicle_->unlock(std::move(cb)); },
+        std::move(on_result));
 }
 
 void TeslaBLEVehicle::open_trunk() {
@@ -696,14 +699,16 @@ void TeslaBLEVehicle::open_charge_port() {
   track("Open Charge Port", [this](auto cb) { vehicle_->open_charge_port(std::move(cb)); });
 }
 
-void TeslaBLEVehicle::close_charge_port() {
+void TeslaBLEVehicle::close_charge_port(std::function<void(bool)> on_result) {
   ESP_LOGI(TAG, "Close charge port requested");
-  track("Close Charge Port", [this](auto cb) { vehicle_->close_charge_port(std::move(cb)); });
+  track("Close Charge Port", [this](auto cb) { vehicle_->close_charge_port(std::move(cb)); },
+        std::move(on_result));
 }
 
-void TeslaBLEVehicle::unlock_charge_port() {
+void TeslaBLEVehicle::unlock_charge_port(std::function<void(bool)> on_result) {
   ESP_LOGI(TAG, "Unlock charge port latch requested");
-  track("Unlock Charge Port", [this](auto cb) { vehicle_->unlock_charge_port(std::move(cb)); });
+  track("Unlock Charge Port", [this](auto cb) { vehicle_->unlock_charge_port(std::move(cb)); },
+        std::move(on_result));
 }
 
 void TeslaBLEVehicle::unlatch_driver_door() {
@@ -726,26 +731,29 @@ void TeslaBLEVehicle::set_climate_temp(float temp) {
   track("Set Climate Temp", [this, temp](auto cb) { vehicle_->set_climate_temp(temp, std::move(cb)); });
 }
 
-void TeslaBLEVehicle::set_climate_keeper(int mode) {
+void TeslaBLEVehicle::set_climate_keeper(int mode, std::function<void(bool)> on_result) {
   const char *mode_names[] = {"Off", "On", "Dog", "Camp"};
   ESP_LOGI(TAG, "Climate keeper %s requested",
            (mode >= 0 && mode <= 3) ? mode_names[mode] : "Unknown");
   std::string name = std::string("Climate Keeper ") +
                      ((mode >= 0 && mode <= 3) ? mode_names[mode] : "Unknown");
-  track(name, [this, mode](auto cb) { vehicle_->set_climate_keeper(mode, std::move(cb)); });
+  track(name, [this, mode](auto cb) { vehicle_->set_climate_keeper(mode, std::move(cb)); },
+        std::move(on_result));
 }
 
-void TeslaBLEVehicle::set_bioweapon_mode(bool enable) {
+void TeslaBLEVehicle::set_bioweapon_mode(bool enable, std::function<void(bool)> on_result) {
   ESP_LOGI(TAG, "Bioweapon mode %s requested", enable ? "ON" : "OFF");
   track(enable ? "Bioweapon On" : "Bioweapon Off",
-        [this, enable](auto cb) { vehicle_->set_bioweapon_mode(enable, std::move(cb)); });
+        [this, enable](auto cb) { vehicle_->set_bioweapon_mode(enable, std::move(cb)); },
+        std::move(on_result));
 }
 
-void TeslaBLEVehicle::set_preconditioning_max(bool enable) {
+void TeslaBLEVehicle::set_preconditioning_max(bool enable, std::function<void(bool)> on_result) {
   ESP_LOGI(TAG, "Preconditioning max (defrost) %s requested",
            enable ? "ON" : "OFF");
   track(enable ? "Defrost On" : "Defrost Off",
-        [this, enable](auto cb) { vehicle_->set_preconditioning_max(enable, std::move(cb)); });
+        [this, enable](auto cb) { vehicle_->set_preconditioning_max(enable, std::move(cb)); },
+        std::move(on_result));
 }
 
 void TeslaBLEVehicle::set_steering_wheel_heat(bool enable) {
@@ -1029,6 +1037,23 @@ void TeslaChargingLimitNumber::control(float value) {
 // Lock implementations
 // =============================================================================
 
+std::function<void(bool)> TeslaLockBase::begin_command(lock::LockState target) {
+  if (state != lock::LOCK_STATE_LOCKING && state != lock::LOCK_STATE_UNLOCKING)
+    settled_state_ = state;
+  if (pending_++ == 0)
+    failed_ = false;
+  publish_state(target == lock::LOCK_STATE_LOCKED ? lock::LOCK_STATE_LOCKING
+                                                  : lock::LOCK_STATE_UNLOCKING);
+  return [this, target](bool succeeded) {
+    if (succeeded) settled_state_ = target;
+    else failed_ = true;
+    // A state the car reported in the meantime is newer than ours.
+    if (--pending_ == 0 && failed_ &&
+        (state == lock::LOCK_STATE_LOCKING || state == lock::LOCK_STATE_UNLOCKING))
+      publish_state(settled_state_);
+  };
+}
+
 void TeslaDoorsLock::control(const lock::LockCall &call) {
   if (!parent_)
     return;
@@ -1036,11 +1061,9 @@ void TeslaDoorsLock::control(const lock::LockCall &call) {
   auto state = call.get_state();
   if (state.has_value()) {
     if (state.value() == lock::LOCK_STATE_LOCKED) {
-      parent_->lock_vehicle();
-      publish_state(lock::LOCK_STATE_LOCKING);
+      parent_->lock_vehicle(begin_command(lock::LOCK_STATE_LOCKED));
     } else if (state.value() == lock::LOCK_STATE_UNLOCKED) {
-      parent_->unlock_vehicle();
-      publish_state(lock::LOCK_STATE_UNLOCKING);
+      parent_->unlock_vehicle(begin_command(lock::LOCK_STATE_UNLOCKED));
     }
   }
 }
@@ -1053,12 +1076,10 @@ void TeslaChargePortLatchLock::control(const lock::LockCall &call) {
   if (state.has_value()) {
     if (state.value() == lock::LOCK_STATE_LOCKED) {
       // Close charge port door (will also lock the latch)
-      parent_->close_charge_port();
-      publish_state(lock::LOCK_STATE_LOCKING);
+      parent_->close_charge_port(begin_command(lock::LOCK_STATE_LOCKED));
     } else if (state.value() == lock::LOCK_STATE_UNLOCKED) {
       // Unlock the charge port latch (releases the cable)
-      parent_->unlock_charge_port();
-      publish_state(lock::LOCK_STATE_UNLOCKING);
+      parent_->unlock_charge_port(begin_command(lock::LOCK_STATE_UNLOCKED));
     }
   }
 }
@@ -1226,36 +1247,21 @@ void TeslaClimate::control(const climate::ClimateCall &call) {
     }
   }
 
-  // Handle custom presets
+  // Presets and fan modes are not applied here: they show once the car has
+  // accepted the command, or when it reports them.
   const auto custom = call.get_custom_preset();
-  if (!custom.empty()) {
-    // No telemetry reports the active preset, so keep the selection locally.
-    this->set_custom_preset_(custom);
-    if (custom == "Normal") {
-      parent_->set_preconditioning_max(false);
-      parent_->set_climate_keeper(0);
-    } else if (custom == "Defrost") {
-      parent_->set_preconditioning_max(true);
-    } else if (custom == "Keep On") {
-      parent_->set_preconditioning_max(false);
-      parent_->set_climate_keeper(1);
-    } else if (custom == "Dog Mode") {
-      parent_->set_preconditioning_max(false);
-      parent_->set_climate_keeper(2);
-    } else if (custom == "Camp Mode") {
-      parent_->set_preconditioning_max(false);
-      parent_->set_climate_keeper(3);
-    }
-  }
+  if (!custom.empty())
+    select_preset_(custom.c_str());
 
-  // Handle custom fan modes
   const auto fan = call.get_custom_fan_mode();
   if (!fan.empty()) {
-    this->set_custom_fan_mode_(fan);
-    if (fan == "Normal") {
-      parent_->set_bioweapon_mode(false);
-    } else if (fan == "Bioweapon Mode") {
-      parent_->set_bioweapon_mode(true);
+    const std::string fan_mode = fan.c_str();
+    const bool bioweapon = fan_mode == "Bioweapon Mode";
+    if (bioweapon || fan_mode == "Normal") {
+      parent_->set_bioweapon_mode(bioweapon, [this, fan_mode](bool succeeded) {
+        if (succeeded) this->set_custom_fan_mode_(fan_mode.c_str());
+        this->publish_state();
+      });
     }
   }
 
@@ -1266,6 +1272,60 @@ void TeslaClimate::control(const climate::ClimateCall &call) {
   }
 
   this->publish_state();
+}
+
+void TeslaClimate::select_preset_(const std::string &preset) {
+  auto show = [this, preset](bool succeeded) {
+    if (succeeded) this->set_custom_preset_(preset.c_str());
+    this->publish_state();
+  };
+  if (preset == "Defrost") {
+    parent_->set_preconditioning_max(true, show);
+    return;
+  }
+
+  int keeper;
+  if (preset == "Normal") keeper = 0;
+  else if (preset == "Keep On") keeper = 1;
+  else if (preset == "Dog Mode") keeper = 2;
+  else if (preset == "Camp Mode") keeper = 3;
+  else return;
+
+  // The library completes commands in the order they were queued.
+  auto defrost_off = std::make_shared<bool>(false);
+  parent_->set_preconditioning_max(false, [defrost_off](bool succeeded) { *defrost_off = succeeded; });
+  parent_->set_climate_keeper(keeper, [show, defrost_off](bool succeeded) { show(succeeded && *defrost_off); });
+}
+
+void TeslaClimate::sync_preset(const CarServer_ClimateState &state) {
+  const auto keeper = state.has_climate_keeper_mode ? state.climate_keeper_mode.which_type : 0;
+  const auto defrost = state.has_defrost_mode ? state.defrost_mode.which_type : 0;
+  const bool defrosting = defrost == CarServer_ClimateState_DefrostMode_Normal_tag ||
+                          defrost == CarServer_ClimateState_DefrostMode_Max_tag;
+  const bool showing_defrost = this->get_custom_preset() == "Defrost";
+
+  // A keeper mode (a dog left in the car) outranks defrost.
+  if (keeper == CarServer_ClimateState_ClimateKeeperMode_On_tag) {
+    this->set_custom_preset_("Keep On");
+  } else if (keeper == CarServer_ClimateState_ClimateKeeperMode_Dog_tag) {
+    this->set_custom_preset_("Dog Mode");
+  } else if (keeper == CarServer_ClimateState_ClimateKeeperMode_Party_tag) {
+    this->set_custom_preset_("Camp Mode");
+  } else if (defrosting) {
+    this->set_custom_preset_("Defrost");
+  } else if (keeper == CarServer_ClimateState_ClimateKeeperMode_Off_tag) {
+    // Without a defrost report there is no proof that defrost ended.
+    if (!showing_defrost || defrost == CarServer_ClimateState_DefrostMode_Off_tag)
+      this->set_custom_preset_("Normal");
+  } else if (showing_defrost && defrost == CarServer_ClimateState_DefrostMode_Off_tag) {
+    this->set_custom_preset_("Normal");
+  }
+}
+
+void TeslaClimate::sync_fan_mode(const CarServer_ClimateState &state) {
+  if (!state.which_optional_bioweapon_mode_on)
+    return;
+  this->set_custom_fan_mode_(state.optional_bioweapon_mode_on.bioweapon_mode_on ? "Bioweapon Mode" : "Normal");
 }
 
 void TeslaClimate::update_state(bool is_on, float current_temp,

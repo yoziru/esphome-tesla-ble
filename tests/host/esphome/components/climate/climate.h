@@ -11,9 +11,10 @@ struct ClimateTraits {
   void set_visual_temperature_step(float) {}
 };
 struct ClimateCall {
+  std::string preset, fan;
   std::optional<ClimateMode> get_mode() const { return {}; }
-  std::string get_custom_preset() const { return {}; }
-  std::string get_custom_fan_mode() const { return {}; }
+  std::string get_custom_preset() const { return preset; }
+  std::string get_custom_fan_mode() const { return fan; }
   std::optional<float> get_target_temperature() const { return {}; }
 };
 struct Climate {
@@ -23,8 +24,14 @@ struct Climate {
   virtual void control(const ClimateCall &) = 0;
   void set_supported_custom_presets(std::initializer_list<std::string>) {}
   void set_supported_custom_fan_modes(std::initializer_list<std::string>) {}
-  void set_custom_preset_(const std::string &) {}
-  void set_custom_fan_mode_(const std::string &) {}
-  void publish_state() {}
+  std::string get_custom_preset() const { return preset_; }
+  std::string get_custom_fan_mode() const { return fan_; }
+  void set_custom_preset_(const char *preset) { preset_ = preset; }
+  void set_custom_fan_mode_(const char *fan) { fan_ = fan; }
+  // What a client last saw.
+  std::string published_preset, published_fan;
+  void publish_state() { published_preset = preset_; published_fan = fan_; }
+ private:
+  std::string preset_, fan_;
 };
 }

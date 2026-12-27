@@ -141,22 +141,23 @@ public:
     int set_charging_limit(int limit);
     
     // Closure controls (VCSEC)
-    void lock_vehicle();
-    void unlock_vehicle();
+    void lock_vehicle(std::function<void(bool)> on_result = nullptr);
+    void unlock_vehicle(std::function<void(bool)> on_result = nullptr);
     void open_trunk();
     void close_trunk();
     void open_frunk();
     void open_charge_port();
-    void close_charge_port();
-    void unlock_charge_port();
+    void close_charge_port(std::function<void(bool)> on_result = nullptr);
+    void unlock_charge_port(std::function<void(bool)> on_result = nullptr);
     void unlatch_driver_door();
     
     // HVAC controls (Infotainment)
     void set_climate_on(bool enable);
     void set_climate_temp(float temp);
-    void set_climate_keeper(int mode);  // 0=Off, 1=On, 2=Dog, 3=Camp
-    void set_bioweapon_mode(bool enable);
-    void set_preconditioning_max(bool enable);  // Defrost
+    // 0=Off, 1=On, 2=Dog, 3=Camp
+    void set_climate_keeper(int mode, std::function<void(bool)> on_result = nullptr);
+    void set_bioweapon_mode(bool enable, std::function<void(bool)> on_result = nullptr);
+    void set_preconditioning_max(bool enable, std::function<void(bool)> on_result = nullptr);  // Defrost
     void set_steering_wheel_heat(bool enable);
     void set_seat_climate(int seat, int level, bool cooling);
     void set_seat_auto(int seat, bool enable);
@@ -319,7 +320,17 @@ protected:
 // Lock classes - combined sensor + control for doors and charge port
 // =============================================================================
 
-using TeslaLockBase = WithParent<lock::Lock>;
+// Shows LOCKING/UNLOCKING while commands run. If one fails or is refused, the
+// last state known to be true comes back once nothing is pending.
+class TeslaLockBase : public WithParent<lock::Lock> {
+ protected:
+  // Call before sending: a refused command reports back immediately.
+  std::function<void(bool)> begin_command(lock::LockState target);
+
+  lock::LockState settled_state_{lock::LOCK_STATE_NONE};
+  uint8_t pending_{0};
+  bool failed_{false};
+};
 
 class TeslaDoorsLock : public TeslaLockBase {
 protected:
@@ -411,6 +422,13 @@ public:
     
     // Called by state manager to update current state
     void update_state(bool is_on, float current_temp, float target_temp);
+    // What the car reports; published by the following update_state().
+    void sync_preset(const CarServer_ClimateState &state);
+    void sync_fan_mode(const CarServer_ClimateState &state);
+
+private:
+    // Sends the preset's commands; it is shown only once all of them succeed.
+    void select_preset_(const std::string &preset);
 };
 
 // =============================================================================
