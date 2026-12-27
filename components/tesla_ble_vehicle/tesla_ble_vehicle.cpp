@@ -80,7 +80,11 @@ void TeslaBLEVehicle::initialize_managers() {
       std::make_shared<TeslaBLE::Vehicle>(ble_adapter_, storage_adapter_);
 
   ESP_LOGD(TAG, "Wiring up callbacks...");
-  vehicle_->set_key_not_paired_callback([this]() { handle_key_not_paired(); });
+  vehicle_->set_key_not_paired_callback([this]() {
+    // A repeated rejection must not hide why Pair failed.
+    if (!key_rejected_)
+      handle_key_not_paired();
+  });
 
   vehicle_->set_raw_message_callback([this](const std::vector<uint8_t> &data) {
     std::string hex = TeslaBLE::format_hex(data.data(), data.size());
@@ -192,10 +196,15 @@ void TeslaBLEVehicle::loop() {
 }
 
 void TeslaBLEVehicle::update() {
-  if (!is_connected() || !vehicle_ || key_rejected_ || vehicle_->pending_command_count())
+  if (!is_connected() || !vehicle_ || vehicle_->pending_command_count())
     return;
 
   uint32_t now = millis();
+
+  if (key_rejected_) {
+    check_rejected_key_(now);
+    return;
+  }
 
   // VCSEC Polling
   if (now - last_vcsec_poll_ >= vcsec_poll_interval_) {
@@ -234,6 +243,36 @@ void TeslaBLEVehicle::update() {
     poll_policy_.on_poll(now);
     probe_poll_pending_ = false;
   }
+}
+
+// The car may have enrolled the key although the Pair reply was lost. A
+// rejection drops the library's sessions, so this poll succeeds only after the
+// car has signed a new session for our key. The status reply alone proves
+// nothing: anyone can read it.
+void TeslaBLEVehicle::check_rejected_key_(uint32_t now) {
+  if (now - last_vcsec_poll_ < key_check_interval_())
+    return;
+  last_vcsec_poll_ = now;
+  vehicle_->vcsec_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP,
+                       [this](TeslaBLE::OperationResult result) {
+                         if (!result.is_success() || !key_rejected_)
+                           return;
+                         ESP_LOGI(TAG, "The vehicle accepts the key again");
+                         clear_key_rejected_();
+                         if (last_command_sensor_)
+                           last_command_sensor_->publish_state("Pairing confirmed by the vehicle");
+                       });
+}
+
+uint32_t TeslaBLEVehicle::key_check_interval_() const {
+  return std::max<uint32_t>(60000, vcsec_poll_interval_);
+}
+
+void TeslaBLEVehicle::clear_key_rejected_() {
+  key_rejected_ = false;
+  if (pairing_required_sensor_) pairing_required_sensor_->publish_state(false);
+  this->status_clear_warning();
+  handle_connection_established();
 }
 
 void TeslaBLEVehicle::dump_config() {
@@ -560,11 +599,12 @@ int TeslaBLEVehicle::start_pairing() {
 
   track("Pair", [this, role_enum](auto cb) { vehicle_->pair(role_enum, std::move(cb)); },
         [this](bool succeeded) {
-          if (!succeeded) return;
-          key_rejected_ = false;
-          if (pairing_required_sensor_) pairing_required_sensor_->publish_state(false);
-          this->status_clear_warning();
-          handle_connection_established();
+          if (succeeded) {
+            clear_key_rejected_();
+          } else {
+            // The key may be enrolled already: check on the next update.
+            last_vcsec_poll_ = millis() - key_check_interval_();
+          }
         });
   return 0;
 }
