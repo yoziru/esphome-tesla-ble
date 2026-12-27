@@ -9,6 +9,9 @@ esp32:
   # below needs the block to exist).
   framework:
     version: ${esp_idf_version}
+    advanced:
+      # Handling a vehicle data reply takes most of ESPHome's 8 KB default.
+      loop_task_stack_size: 16384
     components:
       # Requires tesla-ble v6.4.0+ for bounded awake probes.
       # For local development against a checkout, replace source/ref with:
