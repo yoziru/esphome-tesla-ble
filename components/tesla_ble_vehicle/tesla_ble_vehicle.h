@@ -27,6 +27,9 @@
 #include <polling_policy.h>
 #include <vehicle.h>
 #include "vehicle_state_manager.h"
+#ifdef USE_POWERSYNC_BLE_RECOVERY
+#include "powersync_recovery_policy.h"
+#endif
 
 namespace esphome {
 namespace tesla_ble_vehicle {
@@ -66,6 +69,16 @@ public:
     void loop() override;
     void update() override;
     void dump_config() override;
+
+#ifdef USE_POWERSYNC_BLE_RECOVERY
+    void set_recovery_proof(text_sensor::TextSensor *sensor) { recovery_proof_ = sensor; }
+    void request_stop_recovery(const std::string &request);
+    bool recovery_held() const { return recovery_proof_ != nullptr && stop_recovery_.locked(); }
+    bool recovery_can_process() const { return !recovery_held() || stop_recovery_.reading(); }
+#else
+    static constexpr bool recovery_held() { return false; }
+    static constexpr bool recovery_can_process() { return true; }
+#endif
 
     // BLE event handling
     void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -185,6 +198,23 @@ public:
     uint16_t get_write_handle() const { return write_handle_; }
 
 private:
+#ifdef USE_POWERSYNC_BLE_RECOVERY
+    StopRecoveryProtocol stop_recovery_;
+    text_sensor::TextSensor *recovery_proof_{nullptr};
+    uint64_t recovery_ready_ms_{0};
+    uint32_t recovery_last_poll_{0};
+    uint32_t recovery_read_started_{0};
+    bool recovery_hold_unsaved_{false};
+    bool recovery_reads_parked_{false};
+    void setup_stop_recovery_();
+    bool persist_stop_recovery_();
+    void publish_stop_recovery_();
+    void poll_stop_recovery_();
+    void read_stop_recovery_sample_(const CarServer_ChargeState &state);
+#else
+    void setup_stop_recovery_() {}
+    void poll_stop_recovery_() {}
+#endif
     // Initialization helpers
     void initialize_managers();
 

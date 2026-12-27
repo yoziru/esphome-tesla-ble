@@ -1,0 +1,10 @@
+# Exercise the same request text and proof sensor used by PowerSync.
+packages:
+  base: !include charging_power_base.yml
+  powersync:
+    url: https://github.com/bolagnaise/PowerSync
+    ref: 63d90a9e081cd3b0583d025a1ee15e0fbdf9ec12
+    files: [esphome/stop-recovery-yoziru.yaml]
+
+substitutions:
+  device_name: ble-recovery-test
