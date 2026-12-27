@@ -274,6 +274,10 @@ polling pauses. Enable **Pair BLE Key** on the device's entity page if hidden,
 then repeat pairing above. The existing key is reused; **Last Command** reports
 the confirmed result. A BLE connection alone does not confirm key authorization.
 
+While pairing is required, the device asks the car once a minute whether it
+accepts the key, and resumes on its own if it does, for example when the Pair
+reply was lost.
+
 ### Adding to Home Assistant
 
 **Settings → Devices & Services → Add Integration → ESPHome**. Enter the device's IP (find it in your router or from ESPHome Device Builder) and your API encryption key.

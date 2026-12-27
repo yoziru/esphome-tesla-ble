@@ -1,11 +1,14 @@
 #include "test_helper.h"
 #include "tesla_ble_vehicle.h"
+#include "simulated_vehicle.h"
 
 using namespace esphome;
 using namespace esphome::tesla_ble_vehicle;
 using TeslaBLE::OperationResult;
 using TeslaBLE::OperationOutcome;
 using TeslaBLE::WakePolicy;
+
+extern std::vector<std::vector<uint8_t>> host_tx;
 
 static OperationResult result(OperationOutcome outcome) {
   if (outcome == OperationOutcome::SUCCESS) return OperationResult::success();
@@ -173,6 +176,100 @@ static void warnings_and_pairing() {
   CHECK(f.wake_capable_polls == 0);
 }
 
+// Carries frames between the component and the car until both fall silent.
+static void exchange(Fixture &f, tesla_ble_python::SimulatedVehicle &car) {
+  for (int round = 0; round < 20; ++round) {
+    f.component.vehicle_->loop();
+    auto frames = std::move(host_tx);
+    host_tx.clear();
+    for (const auto &frame : frames)
+      for (const auto &reply : car.on_client_frame(frame))
+        f.component.vehicle_->on_rx_data(reply);
+  }
+}
+
+// The car rejects the key, then enrolls it, but the Pair reply never arrives.
+static void reject_then_enroll(Fixture &f, tesla_ble_python::SimulatedVehicle &car) {
+  car.set_paired(false);
+  car.set_sleeping(true);
+  f.component.regenerate_key();
+  host_tx.clear();
+  host_millis += 60000;
+  f.component.update();
+  exchange(f, car);
+  CHECK(f.pairing.state);
+
+  f.component.start_pairing();
+  f.component.vehicle_->loop();
+  f.component.vehicle_->loop();
+  CHECK(!host_tx.empty());
+  for (const auto &frame : host_tx)
+    car.on_client_frame(frame);  // the car enrolls the key; its reply is lost
+  host_tx.clear();
+}
+
+static void lost_pair_reply_recovers() {
+  Fixture f;
+  tesla_ble_python::SimulatedVehicle car;
+  reject_then_enroll(f, car);
+  f.disconnect();
+  f.connect();
+  host_tx.clear();
+  CHECK(f.pairing.state);
+
+  host_millis += 60000;
+  f.component.update();
+  exchange(f, car);
+  CHECK(!f.pairing.state);
+  CHECK(!f.component.status_has_warning());
+  CHECK(f.last.state == "Pairing confirmed by the vehicle");
+}
+
+static void failed_second_pair_checks_the_key_at_once() {
+  Fixture f;
+  tesla_ble_python::SimulatedVehicle car;
+  reject_then_enroll(f, car);
+  // A car that already holds the key may answer Pair with an error.
+  f.complete(OperationOutcome::FAILED);
+  CHECK(f.pairing.state);
+  f.component.update();
+  exchange(f, car);
+  CHECK(!f.pairing.state);
+}
+
+static void rejected_key_stays_rejected_without_proof() {
+  Fixture f;
+  tesla_ble_python::SimulatedVehicle car;
+  car.set_paired(false);
+  f.component.regenerate_key();
+  host_tx.clear();
+  host_millis += 60000;
+  f.component.update();
+  exchange(f, car);
+  CHECK(f.pairing.state);
+
+  f.component.start_pairing();
+  f.complete(OperationOutcome::FAILED);
+  host_tx.clear();
+  const auto text = f.last.state;
+  f.component.update();
+  CHECK(f.component.vehicle_->pending_command_count() == 1);
+  // A status reply is readable by anyone and says nothing about our key.
+  f.status();
+  CHECK(f.pairing.state);
+  exchange(f, car);
+  CHECK(f.pairing.state && f.component.status_has_warning());
+  CHECK(f.last.state == text);
+
+  // Later checks are spaced out.
+  host_millis += 59000;
+  f.component.update();
+  CHECK(f.component.vehicle_->pending_command_count() == 0);
+  host_millis += 1000;
+  f.component.update();
+  CHECK(f.component.vehicle_->pending_command_count() == 1);
+}
+
 static void awake_probe_lifecycle() {
   host_millis = 700000;
   Fixture f;
@@ -306,6 +403,9 @@ static void charge_port_edges() {
 int main() {
   command_outcomes();
   warnings_and_pairing();
+  lost_pair_reply_recovers();
+  failed_second_pair_checks_the_key_at_once();
+  rejected_key_stays_rejected_without_proof();
   awake_probe_lifecycle();
   active_observations_expire();
   charge_port_edges();

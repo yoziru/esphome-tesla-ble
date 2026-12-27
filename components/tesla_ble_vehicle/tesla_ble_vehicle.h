@@ -242,6 +242,9 @@ private:
     // Command tracking
     void handle_command_result(const std::string &name, TeslaBLE::OperationResult result);
     void handle_key_not_paired();
+    void check_rejected_key_(uint32_t now);
+    uint32_t key_check_interval_() const;
+    void clear_key_rejected_();
     // Runs a library action and reports its outcome to the last-command
     // sensor. `send` receives the result callback to hand to the action.
     void track(const std::string &name,
