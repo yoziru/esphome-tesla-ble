@@ -386,6 +386,8 @@ void VehicleStateManager::update_climate_state(const CarServer_ClimateState& cli
     
     // Update climate entity with current state
     if (auto* tesla_climate = static_cast<TeslaClimate*>(climate_)) {
+        tesla_climate->sync_preset(climate_state);
+        tesla_climate->sync_fan_mode(climate_state);
         tesla_climate->update_state(climate_on_, current_inside_temp_, target_temp_);
     }
 
