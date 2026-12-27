@@ -287,7 +287,7 @@ void TeslaBLEVehicle::set_charging_amps_max(int amps_max) {
 void TeslaBLEVehicle::restore_charging_amps_max_() {
   auto pref = global_preferences->make_preference<int32_t>(charging_amps_max_pref_hash_());
   int32_t stored = 0;
-  if (pref.load(&stored) && stored > 0 && stored <= 80) {
+  if (pref.load(&stored) && stored > configured_charging_amps_max_ && stored <= 80) {
     ESP_LOGI(TAG, "Restored charging amps max from NVS: %" PRId32 " A", stored);
     state_manager_.set_charging_amps_max(stored);
     return;
@@ -629,6 +629,8 @@ int TeslaBLEVehicle::set_charging_amps(int amps) {
   }
 
   int max_amps = state_manager_.get_charging_amps_max();
+  clamped_amps_request_ = amps > max_amps ? amps : 0;
+  clamped_amps_sent_ = max_amps;
   if (amps > max_amps) {
     ESP_LOGW(TAG, "Requested amps (%d) exceeds maximum (%d), clamping", amps,
              max_amps);
@@ -643,6 +645,17 @@ int TeslaBLEVehicle::set_charging_amps(int amps) {
           else state_manager_.republish_charging_amps();
         });
   return clamped;
+}
+
+void TeslaBLEVehicle::reapply_clamped_charging_amps_(int car_request) {
+  if (clamped_amps_request_ <= 0) return;
+  if (car_request >= 0 && car_request != clamped_amps_sent_) {
+    // The current was changed in the car or the app since; that choice wins.
+    clamped_amps_request_ = 0;
+    return;
+  }
+  ESP_LOGI(TAG, "Vehicle maximum increased, re-applying requested %d A", clamped_amps_request_);
+  set_charging_amps(clamped_amps_request_);
 }
 
 int TeslaBLEVehicle::set_charging_limit(int limit) {
@@ -973,6 +986,7 @@ void TeslaBLEVehicle::handle_connection_lost() {
   poll_policy_.begin_probe_window(millis(), 0);
   last_charge_state_.reset();
   last_closures_state_.reset();
+  clamped_amps_request_ = 0;
   if (vehicle_)
     vehicle_->set_connected(false);
   if (ble_adapter_)
